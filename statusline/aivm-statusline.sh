@@ -89,6 +89,19 @@ topic_line=$(printf '%s' "$parsed" | sed -n '8p')
 cwd_base=$(printf '%s' "$parsed" | sed -n '9p')
 
 # ---- brain credentials (same resolution as the session-start hook) ----
+# State is used only if it is ours: owned by us, not a link, not writable by others (and the key not
+# readable by them). Same rule as hooks/brain-http.sh. Our own loose directories are tightened first.
+ours() { p="$1"; t="$2"; shift 2; [ -n "$(find "$p" -prune -type "$t" -user "$(id -u)" ! -perm -020 ! -perm -002 "$@" 2>/dev/null)" ]; }
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+state_ok=1
+[ -n "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ] || state_ok=0
+for d in "$HOME/.aivm" "$AGENT_DIR"; do
+  there "$d" || continue
+  [ ! -L "$d" ] && [ -O "$d" ] && chmod go-rwx "$d" 2>/dev/null
+  ours "$d" d || state_ok=0
+done
+for f in "$AGENT_DIR/config.json" "$CACHE"; do there "$f" && ! ours "$f" f && state_ok=0; done
+there "$AGENT_DIR/agent.key" && ! ours "$AGENT_DIR/agent.key" f ! -perm -040 ! -perm -004 && state_ok=0
 BRAIN_URL="${AIVM_BRAIN_URL:-}"
 [ -z "$BRAIN_URL" ] && BRAIN_URL="$(python3 -c "
 import json,sys
@@ -98,6 +111,7 @@ BRAIN_URL="${BRAIN_URL:-https://api.heybrain.io}"
 BRAIN_URL="${BRAIN_URL%/}"
 AGENT_KEY="${AIVM_AGENT_KEY:-}"
 [ -z "$AGENT_KEY" ] && AGENT_KEY="$(cat "$AGENT_DIR/agent.key" 2>/dev/null || true)"
+[ "$state_ok" = 1 ] || AGENT_KEY=""   # as if there were no key: nothing read, sent or cached
 # The key goes only to HTTPS, or plain HTTP on a canonical loopback host (local dev). Anything
 # else: behave as if there were no key, so nothing is sent and no brain segment renders.
 case "$BRAIN_URL" in
@@ -237,9 +251,7 @@ if [ -d "$LOCK" ]; then
   now=$(date +%s)
   [ $(($now - $(mtime_of "$LOCK"))) -ge "$TTL" ] && rmdir "$LOCK" 2>/dev/null
 fi
-mkdir -p "$AGENT_DIR" 2>/dev/null
-# Repair state dirs created earlier under a looser umask (owner-only; skipped if not ours).
-for d in "$HOME/.aivm" "$AGENT_DIR"; do [ -O "$d" ] && chmod go-rwx "$d" 2>/dev/null; done
+[ "$state_ok" = 1 ] && mkdir -p "$AGENT_DIR" 2>/dev/null
 if [ -n "$AGENT_KEY" ] && [ "$brain_refresh" = 1 ] && mkdir "$LOCK" 2>/dev/null; then
   (
     umask 077   # cache holds member/role/domains — keep it private on shared machines
@@ -327,7 +339,7 @@ else:
     if isinstance(pi, dict):
         rec["identity"] = pi   # 404/5xx/timeout do not mean the key is bad — keep it, mark it.
 
-with open(tmp, "w") as fh:
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w") as fh:
     json.dump(rec, fh)
 os.replace(tmp, cache)
 ' 2>/dev/null

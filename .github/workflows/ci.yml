@@ -54,6 +54,10 @@ jobs:
       - name: Hooks key-transport gate
         run: bash tests/hooks-key-transport-test.sh
 
+      # ~/.aivm state that others could plant, change or read is refused; recalled memory stays marked as data.
+      - name: State trust and memory boundary gate
+        run: bash tests/state-trust-test.sh
+
       - name: Generated-copy drift guard
         env:
           # The @heybrain/heybrain CLI package (which embeds a generated copy of these scripts) lives in a

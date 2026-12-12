@@ -13,22 +13,19 @@ now_ms() {
   if command -v python3 >/dev/null 2>&1; then python3 -c 'import time;print(int(time.time()*1000))'; else echo "$(($(date +%s)*1000))"; fi
 }
 
-BRAIN_URL="${AIVM_BRAIN_URL:-}"
-[ -z "$BRAIN_URL" ] && BRAIN_URL="$(jq -r '.brainUrl // empty' "$HOME/.aivm/agent/config.json" 2>/dev/null || true)"
-BRAIN_URL="${BRAIN_URL:-https://api.heybrain.io}"
-BRAIN_URL="${BRAIN_URL%/}"
-AGENT_KEY="${AIVM_AGENT_KEY:-}"
-[ -z "$AGENT_KEY" ] && AGENT_KEY="$(cat "$HOME/.aivm/agent/agent.key" 2>/dev/null || true)"
-[ -z "$AGENT_KEY" ] && exit 0
 . "$(dirname "${BASH_SOURCE[0]}")/brain-http.sh"
+brain_load
+[ -z "$AGENT_KEY" ] && exit 0
 brain_url_ok "$BRAIN_URL" || exit 0
 
 INPUT="$(cat 2>/dev/null || true)"
 SESSION="$(printf '%s' "$INPUT" | jq -r '.session_id // "session"' 2>/dev/null || echo session)"
 TRANSCRIPT="$(printf '%s' "$INPUT" | jq -r '.transcript_path // empty' 2>/dev/null || true)"
 
-LOG_DIR="$HOME/.aivm/logs"
-mkdir -p "$LOG_DIR" 2>/dev/null || true
+LOG="$HOME/.aivm/logs/sync.log"
+[ -n "$STATE_PROBLEM" ] || mkdir -p "$HOME/.aivm/logs" 2>/dev/null || true
+# Append only to our own log: a link or someone else's file there is left alone.
+if [ -n "$STATE_PROBLEM" ] || { { [ -e "$LOG" ] || [ -L "$LOG" ]; } && ! brain_ours "$LOG" f; }; then LOG=/dev/null; fi
 
 # Detached worker (survives the host exiting): capture turns, then metrics, then log timings.
 (
@@ -38,8 +35,8 @@ mkdir -p "$LOG_DIR" 2>/dev/null || true
     IDX=0
     while IFS= read -r TURN; do
       [ -z "$TURN" ] && continue
-      BODY="$(jq -nc --argjson t "$TURN" --arg sid "$SESSION" --argjson i "$IDX" \
-        '{tool:"brain.capture",args:{episode:{sessionId:$sid,turnIndex:$i,role:$t.role,text:$t.text}}}' 2>/dev/null)" || { IDX=$((IDX+1)); continue; }
+      BODY="$(printf '%s' "$TURN" | jq -c --arg sid "$SESSION" --argjson i "$IDX" \
+        '{tool:"brain.capture",args:{episode:{sessionId:$sid,turnIndex:$i,role:.role,text:.text}}}' 2>/dev/null)" || { IDX=$((IDX+1)); continue; }
       printf '%s' "$BODY" | brain_curl -fsS --max-time 5 -X POST -H "content-type: application/json" \
         --data-binary @- "$BRAIN_URL/api/mcp/tools" >/dev/null 2>&1 && CAPTURED=$((CAPTURED+1)) || true
       IDX=$((IDX+1))
@@ -58,7 +55,7 @@ mkdir -p "$LOG_DIR" 2>/dev/null || true
   # Connect wizard), while status=000 means offline — before this, both looked like a mystery zero.
   SYNC_CODE="$(printf '%s' "$BODY" | brain_curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -X POST -H "content-type: application/json" \
     --data-binary @- "$BRAIN_URL/api/agent/capture" 2>/dev/null || echo 000)"
-  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) session=$SESSION captured=$CAPTURED sync_ms=$SYNC_MS status=$SYNC_CODE" >> "$LOG_DIR/sync.log" 2>/dev/null || true
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) session=${SESSION//[^A-Za-z0-9_-]/} captured=$CAPTURED sync_ms=$SYNC_MS status=$SYNC_CODE" >> "$LOG" 2>/dev/null || true
 ) </dev/null >/dev/null 2>&1 &
 disown 2>/dev/null || true
 
