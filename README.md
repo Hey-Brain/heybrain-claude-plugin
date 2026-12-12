@@ -70,6 +70,16 @@ by a hook. If you already have a statusline, we **compose**: your line stays you
 brain segment is appended; the original is backed up and restored verbatim on uninstall.
 Render is cached-only (background refresh) — an unreachable brain never slows your terminal.
 
+## Windows
+
+The hooks run in Git Bash.
+
+- **Keep your home folder in the normal Windows user profile** (`C:\Users\you`). Windows keeps other
+  accounts out of that folder. The hooks can't check permissions on Windows, so if your home folder is
+  moved to a shared drive, your agent key and settings there aren't protected.
+- **You need curl 8.3 or newer.** Check with `curl --version` in Git Bash. With an older version the
+  hooks can't reach your brain.
+
 ## Why it's different
 
 Unlike ungoverned memory plugins, every read and write is **permission-aware** (you only
