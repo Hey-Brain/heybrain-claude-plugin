@@ -89,3 +89,17 @@ jobs:
 
       - name: State trust and memory boundary gate
         run: bash tests/state-trust-test.sh
+
+      - name: Diagnose (temporary)
+        if: always()
+        run: |
+          set +e +o pipefail
+          command -v curl jq python3 find; curl --version | head -1; jq --version
+          echo '{"brainUrl":"http://127.0.0.1:18080"}' | jq -r .brainUrl | od -c | head -3
+          python3 -m http.server 18080 --bind 127.0.0.1 > srv.log 2>&1 & sleep 3
+          echo "fd:"; curl -sS -o /dev/null -w '%{http_code}\n' -H @<(printf 'X-Test: synthetic\n') http://127.0.0.1:18080/
+          echo "dev null body and stdin:"; echo hi | curl -sS -o /dev/null -w '%{http_code}\n' --data-binary @- http://127.0.0.1:18080/
+          mkdir -p h/.aivm/agent; echo '{"brainUrl":"http://127.0.0.1:18080"}' > h/.aivm/agent/config.json; echo ak_test_FILEKEY > h/.aivm/agent/agent.key
+          HOME="$PWD/h" bash -x hooks/session-start.sh < /dev/null 2>&1 | tail -60
+          for r in origin/main; do git fetch -q --depth 1 origin main; git show FETCH_HEAD:hooks/session-start.sh > old-start.sh; git show FETCH_HEAD:hooks/brain-http.sh > brain-http.sh; HOME="$PWD/h" bash -x old-start.sh < /dev/null 2>&1 | tail -30; done
+          cat srv.log
