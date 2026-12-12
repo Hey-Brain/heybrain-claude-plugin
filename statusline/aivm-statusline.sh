@@ -109,10 +109,11 @@ done
 for f in "$AGENT_DIR/config.json" "$CACHE"; do there "$f" && ! ours "$f" f && state_ok=0; done
 there "$AGENT_DIR/agent.key" && ! ours "$AGENT_DIR/agent.key" f ! -perm -040 ! -perm -004 && state_ok=0
 BRAIN_URL="${AIVM_BRAIN_URL:-}"
-[ -z "$BRAIN_URL" ] && BRAIN_URL="$(python3 -c "
-import json,sys
-try: print(json.load(open('$AGENT_DIR/config.json')).get('brainUrl',''))
-except Exception: print('')" 2>/dev/null)"
+# The path goes in by environment: Git Bash translates it there for Windows' python, but not inside code.
+[ -z "$BRAIN_URL" ] && BRAIN_URL="$(AIVM_SL_CONFIG="$AGENT_DIR/config.json" python3 -c '
+import json, os
+try: print(json.load(open(os.environ["AIVM_SL_CONFIG"])).get("brainUrl", ""))
+except Exception: print("")' 2>/dev/null)"
 BRAIN_URL="${BRAIN_URL:-https://api.heybrain.io}"
 BRAIN_URL="${BRAIN_URL%/}"
 AGENT_KEY="${AIVM_AGENT_KEY:-}"
