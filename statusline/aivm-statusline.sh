@@ -89,15 +89,36 @@ topic_line=$(printf '%s' "$parsed" | sed -n '8p')
 cwd_base=$(printf '%s' "$parsed" | sed -n '9p')
 
 # ---- brain credentials (same resolution as the session-start hook) ----
+# State is used only if it is ours: owned by us, not a link, not writable by others (and the key not
+# readable by them). Same rule as hooks/brain-http.sh. Our own loose directories are tightened first.
+# Git Bash on Windows makes up permission bits, so only there the bits aren't tested.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) git_bash=1 ;; *) git_bash=0 ;; esac
+ours() {
+  p="$1"; t="$2"; shift 2
+  if [ "$git_bash" = 0 ]; then set -- ! -perm -020 ! -perm -002 "$@"; else set --; fi
+  [ -n "$(find "$p" -prune -type "$t" -user "$(id -u)" "$@" 2>/dev/null)" ]
+}
+there() { [ -e "$1" ] || [ -L "$1" ]; }
+state_ok=1
+[ "$git_bash" = 1 ] || [ -n "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ] || state_ok=0
+for d in "$HOME/.aivm" "$AGENT_DIR"; do
+  there "$d" || continue
+  [ ! -L "$d" ] && [ -O "$d" ] && chmod go-rwx "$d" 2>/dev/null
+  ours "$d" d || state_ok=0
+done
+for f in "$AGENT_DIR/config.json" "$CACHE"; do there "$f" && ! ours "$f" f && state_ok=0; done
+there "$AGENT_DIR/agent.key" && ! ours "$AGENT_DIR/agent.key" f ! -perm -040 ! -perm -004 && state_ok=0
 BRAIN_URL="${AIVM_BRAIN_URL:-}"
-[ -z "$BRAIN_URL" ] && BRAIN_URL="$(python3 -c "
-import json,sys
-try: print(json.load(open('$AGENT_DIR/config.json')).get('brainUrl',''))
-except Exception: print('')" 2>/dev/null)"
+# The path goes in by environment: Git Bash translates it there for Windows' python, but not inside code.
+[ -z "$BRAIN_URL" ] && BRAIN_URL="$(AIVM_SL_CONFIG="$AGENT_DIR/config.json" python3 -c '
+import json, os
+try: print(json.load(open(os.environ["AIVM_SL_CONFIG"])).get("brainUrl", ""))
+except Exception: print("")' 2>/dev/null)"
 BRAIN_URL="${BRAIN_URL:-https://api.heybrain.io}"
 BRAIN_URL="${BRAIN_URL%/}"
 AGENT_KEY="${AIVM_AGENT_KEY:-}"
 [ -z "$AGENT_KEY" ] && AGENT_KEY="$(cat "$AGENT_DIR/agent.key" 2>/dev/null || true)"
+[ "$state_ok" = 1 ] || AGENT_KEY=""   # as if there were no key: nothing read, sent or cached
 # The key goes only to HTTPS, or plain HTTP on a canonical loopback host (local dev). Anything
 # else: behave as if there were no key, so nothing is sent and no brain segment renders.
 case "$BRAIN_URL" in
@@ -237,9 +258,7 @@ if [ -d "$LOCK" ]; then
   now=$(date +%s)
   [ $(($now - $(mtime_of "$LOCK"))) -ge "$TTL" ] && rmdir "$LOCK" 2>/dev/null
 fi
-mkdir -p "$AGENT_DIR" 2>/dev/null
-# Repair state dirs created earlier under a looser umask (owner-only; skipped if not ours).
-for d in "$HOME/.aivm" "$AGENT_DIR"; do [ -O "$d" ] && chmod go-rwx "$d" 2>/dev/null; done
+[ "$state_ok" = 1 ] && mkdir -p "$AGENT_DIR" 2>/dev/null
 if [ -n "$AGENT_KEY" ] && [ "$brain_refresh" = 1 ] && mkdir "$LOCK" 2>/dev/null; then
   (
     umask 077   # cache holds member/role/domains — keep it private on shared machines
@@ -247,9 +266,14 @@ if [ -n "$AGENT_KEY" ] && [ "$brain_refresh" = 1 ] && mkdir "$LOCK" 2>/dev/null;
     # revoked key, a wrong host and an outage arrive indistinguishable. Same pattern as
     # hooks/session-start.sh:31-33 — deliberately the one convention, not a new invention.
     # The header comes from a process-substitution fd (printf is a builtin): the key never
-    # reaches curl's argv, which other local accounts can read in the process table.
-    RAW=$(curl -sS --max-time 4 -w '\n%{http_code}' \
-      -H @<(printf 'Authorization: Bearer %s\n' "$AGENT_KEY") "$BRAIN_URL/api/agent/context" 2>/dev/null); rc=$?
+    # reaches curl's argv, which other local accounts can read in the process table. Windows' curl can't
+    # open that fd, so in Git Bash it reads the key from its environment (same as hooks/brain-http.sh).
+    fetch() { curl -sS --max-time 4 -w '\n%{http_code}' "$@" "$BRAIN_URL/api/agent/context" 2>/dev/null; }
+    if [ "$git_bash" = 1 ]; then
+      RAW=$(AGENT_KEY="$AGENT_KEY" fetch --variable %AGENT_KEY --expand-header 'Authorization: Bearer {{AGENT_KEY}}'); rc=$?
+    else
+      RAW=$(fetch -H @<(printf 'Authorization: Bearer %s\n' "$AGENT_KEY")); rc=$?
+    fi
     CODE="${RAW##*$'\n'}"; BODY="${RAW%$'\n'*}"
     [ "$rc" != 0 ] && CODE="000"
     case "$CODE" in (''|*[!0-9]*) CODE="000";; esac
@@ -327,7 +351,7 @@ else:
     if isinstance(pi, dict):
         rec["identity"] = pi   # 404/5xx/timeout do not mean the key is bad — keep it, mark it.
 
-with open(tmp, "w") as fh:
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w") as fh:
     json.dump(rec, fh)
 os.replace(tmp, cache)
 ' 2>/dev/null

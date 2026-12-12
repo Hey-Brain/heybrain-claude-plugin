@@ -25,7 +25,7 @@ has "$out" "5h 42%" && ok "5h limit" || bad "5h limit missing: $out"
 has "$out" "wk 91%" && ok "wk limit" || bad "wk limit missing: $out"
 has "$out" "🧠" && bad "brain segment leaked with no key" || ok "no brain segment"
 
-echo "ak_test" > "$HOME/.aivm/agent/agent.key"
+echo "ak_test" > "$HOME/.aivm/agent/agent.key"; chmod 600 "$HOME/.aivm/agent/agent.key"
 export AIVM_BRAIN_URL="http://127.0.0.1:1"   # closed port: proves render never needs the network
 
 # The cache is an AUTH-STATE record (M1, 2026-08-13), not an identity blob: it is BOUND to the

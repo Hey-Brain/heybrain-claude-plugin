@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hooks key-transport gate — run: bash tests/hooks-key-transport-test.sh
-# Drives every hook against a local stub brain through a curl shim that records argv, and asserts:
-#   * the agent key, prompt and transcript text never appear in curl's argv (process table);
+# Drives every hook against a local stub brain through curl and jq shims that record argv, and asserts:
+#   * the agent key, prompt and transcript text never appear in any argv (process table);
 #   * every request still carries the bearer header and the body;
 #   * a non-HTTPS, non-loopback brain URL is refused before the key is sent.
 set -u
@@ -25,6 +25,7 @@ PY
 SP=$!
 REAL="$(command -v curl)"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/argv.log"\nexec "%s" "$@"\n' "$T" "$REAL" > "$T/bin/curl"; chmod +x "$T/bin/curl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/jq.log"\nexec "%s" "$@"\n' "$T" "$(command -v jq)" > "$T/bin/jq"; chmod +x "$T/bin/jq"
 for _ in 1 2 3 4 5 6 7 8 9 10; do "$REAL" -s "http://127.0.0.1:$PORT/" >/dev/null && break; sleep 0.3; done
 : > "$T/req.log"
 
@@ -42,6 +43,7 @@ check "five requests reached the stub" '[ "$(wc -l < "$T/req.log")" -ge 5 ]'
 check "every request carried the bearer key" '! grep -v "\"auth\": \"Bearer ak_test_KEYMARK\"" "$T/req.log" | grep -q .'
 check "prompt and transcript reached the body" 'grep -q PROMPTMARK "$T/req.log" && grep -q TURNMARK "$T/req.log"'
 check "no key, prompt or turn text in curl argv" '! grep -qE "KEYMARK|PROMPTMARK|TURNMARK" "$T/argv.log"'
+check "no key, prompt or turn text in jq argv" '[ -s "$T/jq.log" ] && ! grep -qE "KEYMARK|PROMPTMARK|TURNMARK" "$T/jq.log"'
 
 : > "$T/argv.log"
 for u in http://brain.example.com http://localhost:80@evil.example http://127.0.0.1.evil.example HTTPS://x ftp://x; do

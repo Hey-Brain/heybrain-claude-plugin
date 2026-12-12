@@ -23,7 +23,7 @@ export HOME="$(mktemp -d)"
 unset AIVM_AGENT_KEY 2>/dev/null || true
 AG="$HOME/.aivm/agent"; mkdir -p "$AG"
 KEY="ak_live_1"
-printf '%s\n' "$KEY" > "$AG/agent.key"
+printf '%s\n' "$KEY" > "$AG/agent.key"; chmod 600 "$AG/agent.key"
 KEYFP=$(printf '%s' "$KEY" | python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.read().strip().encode()).hexdigest()[:16])')
 
 pass=0; fail=0
@@ -396,7 +396,7 @@ has "$out" "🧠" && bad "brain segment leaked with no key: $out" || ok "no brai
 has "$out" "unverified" && bad "a non-brain user was shown an auth error" || ok "no auth error for a non-brain user"
 has "$out" "Fable 5" && ok "model still renders" || bad "model lost: $out"
 has "$out" "5h 42%" && ok "limits still render" || bad "limits lost: $out"
-printf '%s\n' "$KEY" > "$AG/agent.key"
+printf '%s\n' "$KEY" > "$AG/agent.key"; chmod 600 "$AG/agent.key"
 
 echo "14. AC-10b — the render never waits on the network (black hole)"
 seed unreachable 60 1 400
