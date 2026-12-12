@@ -66,3 +66,26 @@ jobs:
           # explicit and visible in the log here — never silent.
           AIVM_DRIFT_SKIP_IF_MISSING: "1"
         run: bash tests/embed-drift-check.sh
+
+  # The installer supports Windows, where Claude Code runs the hooks in Git Bash.
+  windows:
+    name: hooks (windows, Git Bash)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      MSYS: winsymlinks:nativestrict   # make `ln -s` create a real link, not a copy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Why the hooks skip the permission-bit test here. Fails if Git Bash ever starts honouring chmod 600.
+      - name: Git Bash permission bits are made up
+        run: |
+          f="$(mktemp)"; chmod 600 "$f"; uname -s; id -u; ls -ln "$f"
+          [ -n "$(find "$f" -perm -004)" ]
+
+      - name: State trust and memory boundary gate
+        run: bash tests/state-trust-test.sh

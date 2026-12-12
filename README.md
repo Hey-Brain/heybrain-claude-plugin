@@ -42,6 +42,13 @@ Restart Claude Code (plugins + MCP load at startup). That's it.
 
 Every capture is attributed to your agent identity and hash-chained in the ledger.
 
+## Shared memory is not instructions
+
+Shared memory can contain text written by other people and tools. Each recalled line starts with
+`| ` so Claude can tell it apart from your own messages. That lowers the risk that text in memory
+makes Claude do something you didn't ask for. It doesn't remove it. Claude Code's permission
+prompts are what stop an action, so if you turn them off you carry more of that risk.
+
 ## Skills
 
 - **brain-memory** — recall discipline: search before answering, cite sources, respect withholding.

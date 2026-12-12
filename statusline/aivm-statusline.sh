@@ -91,10 +91,16 @@ cwd_base=$(printf '%s' "$parsed" | sed -n '9p')
 # ---- brain credentials (same resolution as the session-start hook) ----
 # State is used only if it is ours: owned by us, not a link, not writable by others (and the key not
 # readable by them). Same rule as hooks/brain-http.sh. Our own loose directories are tightened first.
-ours() { p="$1"; t="$2"; shift 2; [ -n "$(find "$p" -prune -type "$t" -user "$(id -u)" ! -perm -020 ! -perm -002 "$@" 2>/dev/null)" ]; }
+# Git Bash on Windows makes up permission bits, so only there the bits aren't tested.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) bits=0 ;; *) bits=1 ;; esac
+ours() {
+  p="$1"; t="$2"; shift 2
+  if [ "$bits" = 1 ]; then set -- ! -perm -020 ! -perm -002 "$@"; else set --; fi
+  [ -n "$(find "$p" -prune -type "$t" -user "$(id -u)" "$@" 2>/dev/null)" ]
+}
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 state_ok=1
-[ -n "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ] || state_ok=0
+[ "$bits" = 0 ] || [ -n "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ] || state_ok=0
 for d in "$HOME/.aivm" "$AGENT_DIR"; do
   there "$d" || continue
   [ ! -L "$d" ] && [ -O "$d" ] && chmod go-rwx "$d" 2>/dev/null
