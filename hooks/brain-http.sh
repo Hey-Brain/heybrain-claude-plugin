@@ -16,21 +16,26 @@ brain_url_ok() {
   esac
 }
 
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) GIT_BASH=1 ;; *) GIT_BASH=0 ;; esac
+
 # brain_curl <curl args...> — adds the Authorization header without putting the key in argv.
+# Windows' curl can't open bash's /dev/fd paths, so in Git Bash it reads the key from its own environment
+# instead (curl 8.3 or newer, September 2023). Elsewhere older versions are still common.
 brain_curl() {
-  curl -H @<(printf 'Authorization: Bearer %s\n' "$AGENT_KEY") "$@"
+  if [ "$GIT_BASH" = 1 ]; then
+    AGENT_KEY="$AGENT_KEY" curl --variable %AGENT_KEY --expand-header 'Authorization: Bearer {{AGENT_KEY}}' "$@"
+  else
+    curl -H @<(printf 'Authorization: Bearer %s\n' "$AGENT_KEY") "$@"
+  fi
 }
 
-# Git Bash on Windows makes up permission bits and chmod can't change them, so testing them would refuse
-# every install. Only the bits are skipped there; owner, type and link checks stay. Windows itself keeps
-# other accounts out of the user's profile folder.
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) brain_bits() { return 1; } ;; *) brain_bits() { return 0; } ;; esac
-
 # brain_ours <path> <f|d> [find permission tests...] — owned by us, really that type (not a symlink),
-# and not writable by anyone else.
+# and not writable by anyone else. Git Bash makes up permission bits and chmod can't change them, so
+# testing them there would refuse every install: only the bits are skipped; owner, type and link checks
+# stay. Windows itself keeps other accounts out of the user's profile folder.
 brain_ours() {
   local p="$1" type="$2"; shift 2
-  if brain_bits; then set -- ! -perm -020 ! -perm -002 "$@"; else set --; fi
+  if [ "$GIT_BASH" = 0 ]; then set -- ! -perm -020 ! -perm -002 "$@"; else set --; fi
   [ -n "$(find "$p" -prune -type "$type" -user "$(id -u)" "$@" 2>/dev/null)" ]
 }
 
@@ -40,7 +45,7 @@ brain_ours() {
 brain_load() {
   local agent="$HOME/.aivm/agent" d
   BRAIN_URL="${AIVM_BRAIN_URL:-}"; AGENT_KEY="${AIVM_AGENT_KEY:-}"; STATE_PROBLEM=""
-  if brain_bits && [ -z "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ]; then STATE_PROBLEM="$HOME is writable by everyone"; fi
+  if [ "$GIT_BASH" = 0 ] && [ -z "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ]; then STATE_PROBLEM="$HOME is writable by everyone"; fi
   for d in "$HOME/.aivm" "$agent" "$HOME/.aivm/logs"; do
     [ -e "$d" ] || [ -L "$d" ] || continue
     # Our own directory from an older, looser install is tightened; the files in it are still checked.

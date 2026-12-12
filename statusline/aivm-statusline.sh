@@ -92,15 +92,15 @@ cwd_base=$(printf '%s' "$parsed" | sed -n '9p')
 # State is used only if it is ours: owned by us, not a link, not writable by others (and the key not
 # readable by them). Same rule as hooks/brain-http.sh. Our own loose directories are tightened first.
 # Git Bash on Windows makes up permission bits, so only there the bits aren't tested.
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) bits=0 ;; *) bits=1 ;; esac
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) git_bash=1 ;; *) git_bash=0 ;; esac
 ours() {
   p="$1"; t="$2"; shift 2
-  if [ "$bits" = 1 ]; then set -- ! -perm -020 ! -perm -002 "$@"; else set --; fi
+  if [ "$git_bash" = 0 ]; then set -- ! -perm -020 ! -perm -002 "$@"; else set --; fi
   [ -n "$(find "$p" -prune -type "$t" -user "$(id -u)" "$@" 2>/dev/null)" ]
 }
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 state_ok=1
-[ "$bits" = 0 ] || [ -n "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ] || state_ok=0
+[ "$git_bash" = 1 ] || [ -n "$(find "$HOME/." -prune ! -perm -002 2>/dev/null)" ] || state_ok=0
 for d in "$HOME/.aivm" "$AGENT_DIR"; do
   there "$d" || continue
   [ ! -L "$d" ] && [ -O "$d" ] && chmod go-rwx "$d" 2>/dev/null
@@ -265,9 +265,14 @@ if [ -n "$AGENT_KEY" ] && [ "$brain_refresh" = 1 ] && mkdir "$LOCK" 2>/dev/null;
     # revoked key, a wrong host and an outage arrive indistinguishable. Same pattern as
     # hooks/session-start.sh:31-33 — deliberately the one convention, not a new invention.
     # The header comes from a process-substitution fd (printf is a builtin): the key never
-    # reaches curl's argv, which other local accounts can read in the process table.
-    RAW=$(curl -sS --max-time 4 -w '\n%{http_code}' \
-      -H @<(printf 'Authorization: Bearer %s\n' "$AGENT_KEY") "$BRAIN_URL/api/agent/context" 2>/dev/null); rc=$?
+    # reaches curl's argv, which other local accounts can read in the process table. Windows' curl can't
+    # open that fd, so in Git Bash it reads the key from its environment (same as hooks/brain-http.sh).
+    fetch() { curl -sS --max-time 4 -w '\n%{http_code}' "$@" "$BRAIN_URL/api/agent/context" 2>/dev/null; }
+    if [ "$git_bash" = 1 ]; then
+      RAW=$(AGENT_KEY="$AGENT_KEY" fetch --variable %AGENT_KEY --expand-header 'Authorization: Bearer {{AGENT_KEY}}'); rc=$?
+    else
+      RAW=$(fetch -H @<(printf 'Authorization: Bearer %s\n' "$AGENT_KEY")); rc=$?
+    fi
     CODE="${RAW##*$'\n'}"; BODY="${RAW%$'\n'*}"
     [ "$rc" != 0 ] && CODE="000"
     case "$CODE" in (''|*[!0-9]*) CODE="000";; esac
